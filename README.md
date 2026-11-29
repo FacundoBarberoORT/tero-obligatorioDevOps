@@ -10,6 +10,8 @@ Tero es una tienda en línea basada en microservicios. Permite explorar un catá
 - [Docker Compose](https://docs.docker.com/compose/install/) v2.20+
 
 ## Inicio rápido
+Antes de levantar, creá tu `.env` con `cp .env.example .env` y completá los valores.
+Antes de levantar, creá tu `.env` con `cp .env.example .env` y completá los valores.
 
 ```bash
 docker compose up --build
@@ -20,7 +22,7 @@ docker compose up --build
 | Tienda   | http://localhost:8080 |
 | Admin    | http://localhost:8081 |
 
-Credenciales del admin por defecto: `admin` / `admin`
+Credenciales del admin: las definidas en tu archivo `.env`.
 
 ## Comandos útiles
 
@@ -137,7 +139,7 @@ docker compose logs -f <servicio>
 |----------------------------------------|-----------------------|------------------|
 | `RETAIL_CATALOG_PERSISTENCE_PROVIDER`  | Tipo de persistencia  | `postgres`       |
 | `RETAIL_CATALOG_PERSISTENCE_ENDPOINT`  | Host:Puerto de la DB  | `db:5432`        |
-| `DB_PASSWORD`                          | Contraseña PostgreSQL | `retailpassword` |
+| `DB_PASSWORD`                          | Contraseña PostgreSQL | (definir en .env) |
 
 ### Checkout
 | Variable                                   | Descripción              | Default               |
@@ -149,9 +151,9 @@ docker compose logs -f <servicio>
 ### Admin
 | Variable            | Descripción                | Default                   |
 |---------------------|----------------------------|---------------------------|
-| `ADMIN_USERNAME`    | Usuario administrador      | `admin`                   |
-| `ADMIN_PASSWORD`    | Contraseña administrador   | `admin`                   |
-| `ADMIN_JWT_SECRET`  | Secreto para tokens JWT    | `change-me-in-production` |
+| `ADMIN_USERNAME`    | Usuario administrador      | (definir en .env) |
+| `ADMIN_PASSWORD`    | Contraseña administrador   | (definir en .env) |
+| `ADMIN_JWT_SECRET`  | Secreto para tokens JWT    | (definir en .env) |
 
 ---
 
