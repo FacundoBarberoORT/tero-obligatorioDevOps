@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [catalog, orders, ui, admin, checkout, cart]
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Construir la imagen de ${{ matrix.service }}
+        run: docker build -t tero-${{ matrix.service }}:${{ github.sha }} ./src/${{ matrix.service }}
