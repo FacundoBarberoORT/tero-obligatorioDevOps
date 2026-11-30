@@ -1,0 +1,105 @@
+{
+  "info": {
+    "name": "Tero - pruebas de integración",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" }
+  ],
+  "item": [
+    {
+      "name": "Catálogo: listar productos",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/catalog/products" },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('devuelve productos con id, name y price', function () {",
+              "  const productos = pm.response.json();",
+              "  pm.expect(productos).to.be.an('array').that.is.not.empty;",
+              "  pm.expect(productos[0]).to.include.keys('id', 'name', 'price');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Carrito: agregar un ítem",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('customerId', 'test-' + Date.now());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 201', function () { pm.response.to.have.status(201); });",
+              "pm.test('devuelve el ítem agregado', function () {",
+              "  pm.expect(pm.response.json().itemId).to.eql('item-prueba');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [ { "key": "Content-Type", "value": "application/json" } ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"itemId\": \"item-prueba\", \"quantity\": 2, \"unitPrice\": 1500}"
+        },
+        "url": "{{baseUrl}}/api/carts/{{customerId}}/items"
+      }
+    },
+    {
+      "name": "Carrito: leer los ítems",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/carts/{{customerId}}/items" },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('el carrito contiene el ítem agregado', function () {",
+              "  const items = pm.response.json();",
+              "  const item = items.find(function (i) { return i.itemId === 'item-prueba'; });",
+              "  pm.expect(item).to.not.equal(undefined);",
+              "  pm.expect(item.quantity).to.eql(2);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Órdenes: listar",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/orders" },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('devuelve una lista', function () {",
+              "  pm.expect(pm.response.json()).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
