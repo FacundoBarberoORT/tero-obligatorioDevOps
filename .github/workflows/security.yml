@@ -1,0 +1,64 @@
+name: Seguridad
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+# Mínimo privilegio: el workflow solo lee el repositorio
+permissions:
+  contents: read
+
+jobs:
+  # Gate 1: ninguna credencial en el código ni en el historial
+  secretos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código (historial completo)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Buscar secretos con Gitleaks
+        run: docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.30.1 detect --source /repo --redact --no-banner
+
+  # Gate 2: análisis estático del código (SAST)
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Excepción documentada: missing-integrity marca el ícono embebido (data:) de
+      # index.html en ui y admin, que no es un recurso externo (falso positivo).
+      - name: Análisis estático con Semgrep
+        run: docker run --rm -v "$PWD":/src semgrep/semgrep:1.186.0 semgrep scan --config p/default --metrics=off --error --exclude-rule html.security.audit.missing-integrity.missing-integrity /src
+
+  # Gate 3: dependencias con CVEs conocidos (SCA)
+  sca:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Dependencias con Trivy
+        run: docker run --rm -v "$PWD":/repo aquasec/trivy:0.77.0 fs --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 /repo
+
+  # Gate 4: cada imagen se construye y se escanea antes de poder publicarse
+  escaneo-imagen:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [catalog, orders, ui, admin, checkout, cart]
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Construir la imagen de ${{ matrix.service }}
+        run: docker build -t tero-${{ matrix.service }}:${{ github.sha }} ./src/${{ matrix.service }}
+
+      - name: Escanear la imagen con Trivy
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 tero-${{ matrix.service }}:${{ github.sha }}
