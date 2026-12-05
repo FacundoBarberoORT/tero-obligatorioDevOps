@@ -1,0 +1,95 @@
+locals {
+  name_prefix = "tero-${var.environment}"
+}
+
+# Red existente: VPC por defecto de la cuenta del laboratorio
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+}
+
+# Rol que provee AWS Academy para ejecutar las tareas
+data "aws_iam_role" "lab" {
+  name = "LabRole"
+}
+
+# Un repositorio de imágenes por servicio y por ambiente
+resource "aws_ecr_repository" "service" {
+  for_each = toset(var.services)
+
+  name                 = "${local.name_prefix}/${each.key}"
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecs_cluster" "main" {
+  name = local.name_prefix
+}
+
+# Balanceador: recibe HTTP desde internet (tienda en el 80, administracion en el 8081)
+resource "aws_security_group" "alb" {
+  name        = "${local.name_prefix}-alb"
+  description = "Balanceador: entrada HTTP desde internet"
+  vpc_id      = data.aws_vpc.default.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_http" {
+  security_group_id = aws_security_group.alb.id
+  description       = "HTTP desde internet"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_admin" {
+  security_group_id = aws_security_group.alb.id
+  description       = "Panel de administracion desde internet"
+  ip_protocol       = "tcp"
+  from_port         = 8081
+  to_port           = 8081
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_egress_rule" "alb_all" {
+  security_group_id = aws_security_group.alb.id
+  description       = "Salida libre"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# Tarea: solo recibe trafico del balanceador. Los contenedores de la tarea
+# se hablan por localhost, por eso no hay reglas entre ellos.
+resource "aws_security_group" "app" {
+  name        = "${local.name_prefix}-app"
+  description = "Contenedores de Tero: trafico solo del balanceador y entre si"
+  vpc_id      = data.aws_vpc.default.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
+  for_each = toset(["8080", "8081"])
+
+  security_group_id            = aws_security_group.app.id
+  description                  = "Trafico del balanceador, puerto ${each.key}"
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = tonumber(each.key)
+  to_port                      = tonumber(each.key)
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_all" {
+  security_group_id = aws_security_group.app.id
+  description       = "Salida libre para descargar imagenes"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
