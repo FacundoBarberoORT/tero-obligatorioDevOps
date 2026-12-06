@@ -1,5 +1,9 @@
+data "aws_caller_identity" "current" {}
+
 locals {
   name_prefix = "tero-${var.environment}"
+  registry    = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
+  azs         = [for z in ["a", "b", "c"] : "${var.aws_region}${z}"]
 }
 
 # Red existente: VPC por defecto de la cuenta del laboratorio
@@ -11,6 +15,11 @@ data "aws_subnets" "default" {
   filter {
     name   = "vpc-id"
     values = [data.aws_vpc.default.id]
+  }
+
+  filter {
+    name   = "availability-zone"
+    values = local.azs
   }
 }
 
@@ -92,4 +101,25 @@ resource "aws_vpc_security_group_egress_rule" "app_all" {
   description       = "Salida libre para descargar imagenes"
   ip_protocol       = "-1"
   cidr_ipv4         = "0.0.0.0/0"
+}
+
+# Aplicación: una tarea con los 8 contenedores, balanceador y credenciales
+module "app" {
+  source = "./modules/tero-app"
+
+  name_prefix           = local.name_prefix
+  environment           = var.environment
+  region                = var.aws_region
+  cluster_arn           = aws_ecs_cluster.main.arn
+  vpc_id                = data.aws_vpc.default.id
+  subnet_ids            = data.aws_subnets.default.ids
+  app_security_group_id = aws_security_group.app.id
+  alb_security_group_id = aws_security_group.alb.id
+  execution_role_arn    = data.aws_iam_role.lab.arn
+  registry              = local.registry
+  image_tag             = var.image_tag
+  task_cpu              = var.task_cpu
+  task_memory           = var.task_memory
+  desired_count         = var.desired_count
+  log_retention_days    = var.log_retention_days
 }

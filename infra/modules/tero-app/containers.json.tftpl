@@ -1,0 +1,158 @@
+[
+  {
+    "name": "db",
+    "image": "${images.db}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 5432, "protocol": "tcp" }],
+    "environment": [
+      { "name": "POSTGRES_USER", "value": "retail_user" },
+      { "name": "POSTGRES_DB", "value": "orders" }
+    ],
+    "secrets": [
+      { "name": "POSTGRES_PASSWORD", "valueFrom": "${secret_arn}:postgres_password::" }
+    ],
+    "healthCheck": {
+      "command": ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U retail_user -d orders"],
+      "interval": 10,
+      "timeout": 5,
+      "retries": 6,
+      "startPeriod": 20
+    },
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "db" }
+    }
+  },
+  {
+    "name": "redis",
+    "image": "public.ecr.aws/docker/library/redis:7-alpine",
+    "essential": true,
+    "portMappings": [{ "containerPort": 6379, "protocol": "tcp" }],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "redis" }
+    }
+  },
+  {
+    "name": "catalog",
+    "image": "${images.catalog}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8082, "protocol": "tcp" }],
+    "environment": [
+      { "name": "PORT", "value": "8082" },
+      { "name": "GIN_MODE", "value": "release" },
+      { "name": "RETAIL_CATALOG_PERSISTENCE_PROVIDER", "value": "postgres" },
+      { "name": "RETAIL_CATALOG_PERSISTENCE_ENDPOINT", "value": "localhost:5432" },
+      { "name": "RETAIL_CATALOG_PERSISTENCE_DB_NAME", "value": "catalogdb" },
+      { "name": "RETAIL_CATALOG_PERSISTENCE_USER", "value": "retail_user" }
+    ],
+    "secrets": [
+      { "name": "RETAIL_CATALOG_PERSISTENCE_PASSWORD", "valueFrom": "${secret_arn}:postgres_password::" }
+    ],
+    "dependsOn": [{ "containerName": "db", "condition": "HEALTHY" }],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "catalog" }
+    }
+  },
+  {
+    "name": "orders",
+    "image": "${images.orders}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8083, "protocol": "tcp" }],
+    "environment": [
+      { "name": "PORT", "value": "8083" },
+      { "name": "GIN_MODE", "value": "release" },
+      { "name": "RETAIL_ORDERS_PERSISTENCE_ENDPOINT", "value": "localhost:5432" },
+      { "name": "RETAIL_ORDERS_PERSISTENCE_NAME", "value": "orders" },
+      { "name": "RETAIL_ORDERS_PERSISTENCE_USERNAME", "value": "retail_user" }
+    ],
+    "secrets": [
+      { "name": "RETAIL_ORDERS_PERSISTENCE_PASSWORD", "valueFrom": "${secret_arn}:postgres_password::" }
+    ],
+    "dependsOn": [{ "containerName": "db", "condition": "HEALTHY" }],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "orders" }
+    }
+  },
+  {
+    "name": "carts",
+    "image": "${images.cart}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8084, "protocol": "tcp" }],
+    "environment": [
+      { "name": "PORT", "value": "8084" },
+      { "name": "CART_PERSISTENCE_PROVIDER", "value": "postgres" },
+      { "name": "CART_POSTGRES_HOST", "value": "localhost" },
+      { "name": "CART_POSTGRES_PORT", "value": "5432" },
+      { "name": "CART_POSTGRES_DB", "value": "cartdb" },
+      { "name": "CART_POSTGRES_USER", "value": "retail_user" }
+    ],
+    "secrets": [
+      { "name": "CART_POSTGRES_PASSWORD", "valueFrom": "${secret_arn}:postgres_password::" }
+    ],
+    "dependsOn": [{ "containerName": "db", "condition": "HEALTHY" }],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "carts" }
+    }
+  },
+  {
+    "name": "checkout",
+    "image": "${images.checkout}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8085, "protocol": "tcp" }],
+    "environment": [
+      { "name": "PORT", "value": "8085" },
+      { "name": "RETAIL_CHECKOUT_PERSISTENCE_PROVIDER", "value": "redis" },
+      { "name": "RETAIL_CHECKOUT_PERSISTENCE_REDIS_URL", "value": "redis://localhost:6379" },
+      { "name": "RETAIL_CHECKOUT_ENDPOINTS_ORDERS", "value": "http://localhost:8083" }
+    ],
+    "dependsOn": [{ "containerName": "redis", "condition": "START" }],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "checkout" }
+    }
+  },
+  {
+    "name": "ui",
+    "image": "${images.ui}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8080, "protocol": "tcp" }],
+    "environment": [
+      { "name": "PORT", "value": "8080" },
+      { "name": "RETAIL_UI_ENDPOINTS_CATALOG", "value": "http://localhost:8082" },
+      { "name": "RETAIL_UI_ENDPOINTS_CARTS", "value": "http://localhost:8084" },
+      { "name": "RETAIL_UI_ENDPOINTS_CHECKOUT", "value": "http://localhost:8085" },
+      { "name": "RETAIL_UI_ENDPOINTS_ORDERS", "value": "http://localhost:8083" }
+    ],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "ui" }
+    }
+  },
+  {
+    "name": "admin",
+    "image": "${images.admin}",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8081, "protocol": "tcp" }],
+    "environment": [
+      { "name": "PORT", "value": "8081" },
+      { "name": "DB_HOST", "value": "localhost" },
+      { "name": "DB_PORT", "value": "5432" },
+      { "name": "DB_USER", "value": "retail_user" }
+    ],
+    "secrets": [
+      { "name": "DB_PASSWORD", "valueFrom": "${secret_arn}:postgres_password::" },
+      { "name": "ADMIN_USERNAME", "valueFrom": "${secret_arn}:admin_username::" },
+      { "name": "ADMIN_PASSWORD", "valueFrom": "${secret_arn}:admin_password::" },
+      { "name": "ADMIN_JWT_SECRET", "valueFrom": "${secret_arn}:admin_jwt_secret::" }
+    ],
+    "dependsOn": [{ "containerName": "db", "condition": "HEALTHY" }],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "${log_group}", "awslogs-region": "${region}", "awslogs-stream-prefix": "admin" }
+    }
+  }
+]

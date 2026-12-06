@@ -32,3 +32,23 @@ output "lab_role_arn" {
   description = "ARN del rol LabRole que usa la tarea"
   value       = data.aws_iam_role.lab.arn
 }
+
+output "app_url" {
+  description = "Dirección de la tienda"
+  value       = "http://${module.app.alb_dns_name}"
+}
+
+output "admin_url" {
+  description = "Dirección del panel de administración"
+  value       = "http://${module.app.alb_dns_name}:8081"
+}
+
+output "log_group_name" {
+  description = "Grupo de CloudWatch con los logs de los contenedores"
+  value       = module.app.log_group_name
+}
+
+output "secret_name" {
+  description = "Secreto con las credenciales del ambiente"
+  value       = module.app.secret_name
+}
