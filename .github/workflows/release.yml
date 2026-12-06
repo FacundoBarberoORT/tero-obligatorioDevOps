@@ -1,0 +1,52 @@
+name: Release (dev, test y prod)
+
+on:
+  workflow_dispatch:
+    inputs:
+      hasta:
+        description: Hasta qué ambiente se promueve
+        type: choice
+        options: [dev, test, prod]
+        default: dev
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  seguridad:
+    uses: ./.github/workflows/security.yml
+
+  dev:
+    needs: [ci, seguridad]
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: dev
+    secrets:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+
+  test:
+    needs: dev
+    if: ${{ inputs.hasta == 'test' || inputs.hasta == 'prod' }}
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: test
+    secrets:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+
+  prod:
+    needs: test
+    if: ${{ inputs.hasta == 'prod' }}
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: prod
+    secrets:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
