@@ -19,7 +19,8 @@ resource "random_password" "jwt" {
   special = false
 }
 
-resource "aws_secretsmanager_secret" "app" {
+# Excepcion documentada: cifrado por defecto con la clave administrada de AWS; una clave KMS propia queda fuera de alcance (costo).
+resource "aws_secretsmanager_secret" "app" { # nosemgrep: terraform.aws.security.aws-secretsmanager-secret-unencrypted.aws-secretsmanager-secret-unencrypted
   name                    = "${var.name_prefix}/app"
   description             = "Credenciales de Tero (${var.environment})"
   recovery_window_in_days = 0
@@ -35,7 +36,8 @@ resource "aws_secretsmanager_secret_version" "app" {
   })
 }
 
-resource "aws_cloudwatch_log_group" "app" {
+# Excepcion documentada: cifrado por defecto con la clave administrada de AWS; una clave KMS propia queda fuera de alcance (costo).
+resource "aws_cloudwatch_log_group" "app" { # nosemgrep: terraform.aws.security.aws-cloudwatch-log-group-unencrypted.aws-cloudwatch-log-group-unencrypted
   name              = "/tero/${var.environment}"
   retention_in_days = var.log_retention_days
 }
@@ -60,7 +62,8 @@ resource "aws_ecs_task_definition" "app" {
   depends_on = [aws_secretsmanager_secret_version.app]
 }
 
-resource "aws_lb" "main" {
+# Excepcion documentada: sin logs de acceso (requieren bucket con politica); la visibilidad se cubre con metricas y alarmas de CloudWatch.
+resource "aws_lb" "main" { # nosemgrep: terraform.aws.security.aws-elb-access-logs-not-enabled.aws-elb-access-logs-not-enabled
   name               = var.name_prefix
   load_balancer_type = "application"
   security_groups    = [var.alb_security_group_id]
@@ -101,10 +104,11 @@ resource "aws_lb_target_group" "admin" {
   }
 }
 
+# Excepcion documentada: sin dominio no hay certificado; el listener es HTTP. En produccion: ACM, HTTPS y redireccion.
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn
   port              = 80
-  protocol          = "HTTP"
+  protocol          = "HTTP" # nosemgrep: terraform.aws.security.insecure-load-balancer-tls-version.insecure-load-balancer-tls-version
 
   default_action {
     type             = "forward"
@@ -112,10 +116,11 @@ resource "aws_lb_listener" "http" {
   }
 }
 
+# Excepcion documentada: sin dominio no hay certificado; el listener es HTTP. En produccion: ACM, HTTPS y redireccion.
 resource "aws_lb_listener" "admin" {
   load_balancer_arn = aws_lb.main.arn
   port              = 8081
-  protocol          = "HTTP"
+  protocol          = "HTTP" # nosemgrep: terraform.aws.security.insecure-load-balancer-tls-version.insecure-load-balancer-tls-version
 
   default_action {
     type             = "forward"
