@@ -1,0 +1,127 @@
+name: Despliegue de un ambiente
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Ambiente destino (dev, test o prod)
+        required: true
+        type: string
+    secrets:
+      AWS_ACCESS_KEY_ID:
+        required: true
+      AWS_SECRET_ACCESS_KEY:
+        required: true
+      AWS_SESSION_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  AWS_DEFAULT_REGION: us-east-1
+  ENVIRONMENT: ${{ inputs.environment }}
+
+jobs:
+  repositorios:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Ocultar el número de cuenta en los logs
+        run: echo "::add-mask::$(aws sts get-caller-identity --query Account --output text)"
+
+      - name: Crear los repositorios de imágenes del ambiente
+        run: |
+          set -e
+          ./scripts/tf.sh init -input=false -backend-config=backend.hcl -backend-config="key=tero/$ENVIRONMENT/terraform.tfstate"
+          ./scripts/tf.sh apply -input=false -auto-approve -target=aws_ecr_repository.service -var-file="envs/$ENVIRONMENT.tfvars" -var image_tag=pendiente
+
+  publicar:
+    needs: repositorios
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [catalog, orders, ui, admin, checkout, cart, db]
+    env:
+      SERVICE: ${{ matrix.service }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Construir, escanear y publicar la imagen
+        run: |
+          set -e
+          ACC=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$ACC"
+          REG="$ACC.dkr.ecr.us-east-1.amazonaws.com"
+          TAG="${GITHUB_SHA::7}"
+          REF="$REG/tero-$ENVIRONMENT/$SERVICE:$TAG"
+          if aws ecr describe-images --repository-name "tero-$ENVIRONMENT/$SERVICE" --image-ids imageTag="$TAG" > /dev/null 2>&1; then
+            echo "La imagen $SERVICE:$TAG ya estaba publicada"
+            exit 0
+          fi
+          echo "::group::1. Construir"
+          if [ "$SERVICE" = "db" ]; then
+            docker build -f db/Dockerfile -t "$REF" .
+          else
+            docker build -t "$REF" "./src/$SERVICE"
+          fi
+          echo "::endgroup::"
+          echo "::group::2. Escanear antes de publicar (Trivy)"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$REF"
+          echo "::endgroup::"
+          echo "::group::3. Publicar en ECR"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REG"
+          docker push "$REF"
+          echo "::endgroup::"
+
+  desplegar:
+    needs: publicar
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Ocultar el número de cuenta en los logs
+        run: echo "::add-mask::$(aws sts get-caller-identity --query Account --output text)"
+
+      - name: Terraform, validar y planificar
+        run: |
+          set -e
+          ./scripts/tf.sh init -input=false -backend-config=backend.hcl -backend-config="key=tero/$ENVIRONMENT/terraform.tfstate"
+          ./scripts/tf.sh validate
+          ./scripts/tf.sh plan -input=false -out=tfplan -var-file="envs/$ENVIRONMENT.tfvars" -var "image_tag=${GITHUB_SHA::7}"
+
+      - name: Terraform, aplicar
+        run: ./scripts/tf.sh apply -input=false tfplan
+
+      - name: Esperar a que el servicio esté estable
+        run: aws ecs wait services-stable --cluster "tero-$ENVIRONMENT" --services "tero-$ENVIRONMENT"
+
+      - name: Pruebas de integración contra el ambiente
+        run: |
+          set -e
+          URL=$(./scripts/tf.sh output -raw app_url)
+          code=000
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$URL/api/catalog/size" || true)
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+          [ "$code" = "200" ] || { echo "El ambiente no respondió a tiempo"; exit 1; }
+          docker run --rm -v "$PWD":/work -w /work node:22-alpine npx --yes newman@6 run tests/integration/tero.postman_collection.json --env-var "baseUrl=$URL"
