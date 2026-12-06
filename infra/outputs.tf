@@ -52,3 +52,18 @@ output "secret_name" {
   description = "Secreto con las credenciales del ambiente"
   value       = module.app.secret_name
 }
+
+output "dashboard_url" {
+  description = "Dirección del dashboard de operación en CloudWatch"
+  value       = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards:name=${module.observabilidad.dashboard_name}"
+}
+
+output "alarm_topic_arn" {
+  description = "Tema SNS donde publican las alarmas"
+  value       = module.observabilidad.alarm_topic_arn
+}
+
+output "incident_lambda_name" {
+  description = "Función Lambda que registra los incidentes en formato JSON"
+  value       = module.observabilidad.incident_lambda_name
+}

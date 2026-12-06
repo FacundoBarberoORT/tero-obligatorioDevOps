@@ -123,3 +123,20 @@ module "app" {
   desired_count         = var.desired_count
   log_retention_days    = var.log_retention_days
 }
+
+# Observabilidad: dashboard, alarmas y Lambda que registra los incidentes
+module "observabilidad" {
+  source = "./modules/observabilidad"
+
+  name_prefix                = local.name_prefix
+  environment                = var.environment
+  region                     = var.aws_region
+  cluster_name               = aws_ecs_cluster.main.name
+  service_name               = module.app.service_name
+  alb_arn_suffix             = module.app.alb_arn_suffix
+  ui_target_group_arn_suffix = module.app.ui_target_group_arn_suffix
+  log_group_name             = module.app.log_group_name
+  lab_role_arn               = data.aws_iam_role.lab.arn
+  cpu_alarm_threshold        = var.cpu_alarm_threshold
+  log_retention_days         = var.log_retention_days
+}

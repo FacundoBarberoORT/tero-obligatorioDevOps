@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/random"
       version = ">= 3.0, < 4.0"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = ">= 2.0, < 3.0"
+    }
   }
 
   # Configuración parcial: el bucket y la clave del estado se pasan en terraform init

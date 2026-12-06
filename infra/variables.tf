@@ -48,3 +48,9 @@ variable "log_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "cpu_alarm_threshold" {
+  description = "Porcentaje de CPU de la tarea a partir del cual salta la alarma"
+  type        = number
+  default     = 80
+}
