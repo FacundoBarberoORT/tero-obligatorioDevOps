@@ -1,173 +1,72 @@
-# Tero - Aplicación de ejemplo
+# Tero: DevOps
 
-Tero es una tienda en línea basada en microservicios. Permite explorar un catálogo de productos por categoría, gestionar un carrito de compras, realizar el checkout y consultar órdenes. Incluye un panel de administración para gestionar productos y ver órdenes.
+Marketplace de microservicios (tienda, carrito, checkout, órdenes y panel de administración) llevado de
+`docker compose` en las máquinas de desarrollo a un despliegue reproducible en AWS, con pipelines,
+controles de seguridad y observabilidad. La aplicación base es de la cátedra; el trabajo de este repositorio es todo lo que la rodea.
 
-> Los nombres técnicos (servicios `catalog`, `carts`, `orders`, `checkout`, variables `RETAIL_*`, usuario de base de datos `retail_user`) se mantienen tal como los dejó el equipo de desarrollo original.
+## Estructura
 
-## Requisitos previos
+| Carpeta | Contenido |
+|---|---|
+| `src/` | Los 6 servicios: `ui`, `admin` y `checkout` (TypeScript), `catalog` y `orders` (Go), `cart` (Python) |
+| `db/` | Imagen de la base: PostgreSQL sin root, con `init-db.sql` |
+| `tests/integration/` | Colección de Postman para Newman |
+| `infra/` | Terraform: base del ambiente, módulo `tero-app` y módulo `observabilidad` |
+| `scripts/` | `tf.sh`: ejecuta Terraform en un contenedor de versión fija |
+| `.github/workflows/` | `ci`, `security`, `deploy-environment`, `release` y `destruir` |
+| `docs/` | Arquitectura y diagramas, decisiones, informe de seguridad y calidad, procedimientos, uso de IA y lecciones |
 
-- [Docker](https://docs.docker.com/get-docker/) 24+
-- [Docker Compose](https://docs.docker.com/compose/install/) v2.20+
+## Ejecutar localmente
 
-## Inicio rápido
-Antes de levantar, creá tu `.env` con `cp .env.example .env` y completá los valores.
-Antes de levantar, creá tu `.env` con `cp .env.example .env` y completá los valores.
+Requisitos: Docker 24+ con Compose v2.
 
-```bash
-docker compose up --build
-```
+    cp .env.example .env     # completar los valores; .env no se versiona
+    docker compose up --build
 
-| Servicio | URL                   |
-|----------|-----------------------|
-| Tienda   | http://localhost:8080 |
-| Admin    | http://localhost:8081 |
+Tienda: http://localhost:8080 y administración: http://localhost:8081. La base y Redis no se publican al host.
 
-Credenciales del admin: las definidas en tu archivo `.env`.
+## Variables de entorno (`.env`)
 
-## Comandos útiles
+| Variable | Uso |
+|---|---|
+| `POSTGRES_PASSWORD` | Contraseña de la base |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Acceso al panel de administración |
+| `ADMIN_JWT_SECRET` | Secreto de los tokens del panel |
 
-```bash
-# Detener los servicios
-docker compose down
+`admin` se detiene si falta alguna: no hay valores por defecto en el código.
 
-# Detener y eliminar volúmenes (resetear base de datos)
-docker compose down -v
+## Ambientes y despliegue en AWS
 
-# Reconstruir un servicio específico
-docker compose up --build <servicio>
+Hay tres ambientes (`dev`, `test` y `prod`). Cada uno corre en **una tarea de ECS Fargate con los 8 contenedores**
+(ver `docs/decisiones.md`), detrás de un balanceador, con un estado de Terraform propio en S3.
 
-# Ver logs de un servicio
-docker compose logs -f <servicio>
-```
+Requisitos previos (una sola vez):
 
----
+1. Un bucket de S3 para el estado de Terraform, con versionado y cifrado. Es el único recurso fuera de Terraform; su nombre va en `infra/backend.hcl`.
+2. Secretos del repositorio `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION_TOKEN` (las credenciales del laboratorio vencen en pocas horas).
+3. Entornos de GitHub `dev`, `test` y `prod`; en `prod` con revisores obligatorios.
 
-## Arquitectura de microservicios
+Desplegar: **Actions, Release, Run workflow**, y elegir hasta qué ambiente. Cada ambiente publica las imágenes
+(construir, escanear con Trivy y subir a ECR), aplica Terraform y corre las pruebas de integración contra su dirección pública;
+solo se promueve al siguiente si pasó. Para apagar un ambiente: **Actions, Destruir un ambiente**.
+Los ambientes se encienden solo mientras se usan (el crédito del laboratorio es limitado).
 
-```
-          ┌──────────────────────────────────────────────────┐
-          │               Usuario / Navegador                │
-          └────────────────────────┬─────────────────────────┘
-                                   │ HTTP
-          ┌────────────────────────▼─────────────────────────┐
-          │                   UI  :8080                      │
-          │            Node.js 22 / Express                  │
-          └───────┬──────────┬──────────┬────────────┬───────┘
-                  │          │          │            │  HTTP (proxy)
-        ┌─────────▼────┐ ┌───▼─────┐ ┌──▼────────┐ ┌▼──────────┐
-        │   Catalog    │ │  Cart   │ │ Checkout  │ │  Orders   │
-        │    :8080     │ │  :8080  │ │  :8080    │ │  :8080    │
-        │  Go / Gin    │ │ Python  │ │ NestJS/TS │ │ Go / Gin  │
-        └──────┬───────┘ └────┬────┘ └─────┬─────┘ └─────┬─────┘
-               │              │            │  HTTP        │
-               │              │            └─────────────►│
-               │              │     ┌───────────────┐     │
-               │              │     │    Redis 7    │◄────┤
-               │              │     └───────────────┘     │
-               └──────────────┴───────────────────────────┘
-                                          │
-        ┌─────────────────────────────────▼──────────────────────┐
-        │                      PostgreSQL 16                     │
-        │          catalogdb     │    cartdb    │    orders      │
-        └────────────────────────────────────────────────────────┘
+## Controles de calidad y seguridad
 
-          ┌──────────────────────────────────────────────────┐
-          │                  Admin  :8081                    │
-          │            Node.js 22 / Express                  │
-          └────────────────────────┬─────────────────────────┘
-                                   │ SQL directo
-          ┌────────────────────────▼─────────────────────────┐
-          │                  PostgreSQL 16                   │
-          └──────────────────────────────────────────────────┘
-```
+En cada pull request: build de los 6 servicios, pruebas de integración, Gitleaks (secretos), Semgrep (SAST),
+Trivy sobre las dependencias y Trivy sobre cada imagen. Si alguno falla, el pull request no se puede fusionar.
+Informe y excepciones en `docs/seguridad-y-calidad.md`; procedimientos ante alarmas en `docs/runbooks.md`.
 
-### Flujo de comunicación
+## Documentación
 
-| Origen     | Destino    | Protocolo | Descripción                              |
-|------------|------------|-----------|------------------------------------------|
-| UI         | Catalog    | HTTP REST | Listar y consultar productos             |
-| UI         | Cart       | HTTP REST | Agregar, quitar y consultar carrito      |
-| UI         | Checkout   | HTTP REST | Iniciar y confirmar el proceso de pago   |
-| UI         | Orders     | HTTP REST | Consultar historial de órdenes           |
-| Checkout   | Orders     | HTTP REST | Crear orden al confirmar checkout        |
-| Checkout   | Redis      | TCP       | Persistencia de sesión de checkout       |
-| Catalog    | PostgreSQL | TCP       | Base de datos `catalogdb`                |
-| Cart       | PostgreSQL | TCP       | Base de datos `cartdb`                   |
-| Orders     | PostgreSQL | TCP       | Base de datos `orders`                   |
-| Admin      | PostgreSQL | TCP       | Acceso directo a todas las bases         |
+- `docs/arquitectura.md`: arquitectura, pipeline y estrategia de ramas (diagramas).
+- `docs/decisiones.md`: decisiones de diseño y sus alternativas.
+- `docs/seguridad-y-calidad.md`: informe de hallazgos, umbrales y excepciones.
+- `docs/runbooks.md`: respuesta a las alarmas.
+- `docs/uso-de-ia.md` y `docs/lecciones-aprendidas.md`.
 
----
+La evidencia (capturas del tablero, de los pipelines y de los ambientes) se entrega junto al repositorio, en la carpeta `evidencia-entrega/`.
 
-## Tecnologías por servicio
+## Proyecto individual
 
-| Servicio     | Lenguaje       | Framework        | Runtime         | Persistencia      | Puerto externo |
-|--------------|----------------|------------------|-----------------|-------------------|----------------|
-| **ui**       | TypeScript     | Express          | Node.js 22      | —                 | 8080           |
-| **catalog**  | Go 1.24        | Gin + GORM       | Alpine Linux    | PostgreSQL        | —              |
-| **cart**     | Python 3.12    | FastAPI          | Python slim     | PostgreSQL        | —              |
-| **checkout** | TypeScript     | NestJS           | Node.js 22      | Redis             | —              |
-| **orders**   | Go 1.24        | Gin + GORM       | Alpine Linux    | PostgreSQL        | —              |
-| **admin**    | TypeScript     | Express          | Node.js 22      | PostgreSQL        | 8081           |
-| **db**       | —              | PostgreSQL 16    | —               | —                 | —              |
-| **redis**    | —              | Redis 7          | Alpine Linux    | —                 | —              |
-
-### Dependencias clave
-
-| Servicio     | Dependencias destacadas                                               |
-|--------------|-----------------------------------------------------------------------|
-| **catalog**  | `gin-gonic/gin`, `gorm`, `go-gorm/postgres`, OpenTelemetry           |
-| **cart**     | `FastAPI`, `Uvicorn`, `Pydantic`, `psycopg2`, Prometheus client       |
-| **checkout** | `NestJS`, `ioredis`, `class-validator`, OpenTelemetry                 |
-| **orders**   | `gin-gonic/gin`, `gorm`, `go-gorm/postgres`, Prometheus              |
-| **ui**       | `express`, `http-proxy-middleware`                                    |
-| **admin**    | `express`, `pg`, `jsonwebtoken`, `cookie-parser`                      |
-
----
-
-## Variables de entorno
-
-### UI
-| Variable                        | Descripción                  | Default               |
-|---------------------------------|------------------------------|-----------------------|
-| `RETAIL_UI_ENDPOINTS_CATALOG`   | URL del servicio catalog     | `http://catalog:8080` |
-| `RETAIL_UI_ENDPOINTS_CARTS`     | URL del servicio cart        | `http://carts:8080`   |
-| `RETAIL_UI_ENDPOINTS_CHECKOUT`  | URL del servicio checkout    | `http://checkout:8080`|
-| `RETAIL_UI_ENDPOINTS_ORDERS`    | URL del servicio orders      | `http://orders:8080`  |
-
-### Catalog / Orders / Cart
-| Variable                               | Descripción           | Default          |
-|----------------------------------------|-----------------------|------------------|
-| `RETAIL_CATALOG_PERSISTENCE_PROVIDER`  | Tipo de persistencia  | `postgres`       |
-| `RETAIL_CATALOG_PERSISTENCE_ENDPOINT`  | Host:Puerto de la DB  | `db:5432`        |
-| `DB_PASSWORD`                          | Contraseña PostgreSQL | (definir en .env) |
-
-### Checkout
-| Variable                                   | Descripción              | Default               |
-|--------------------------------------------|--------------------------|------------------------|
-| `RETAIL_CHECKOUT_PERSISTENCE_PROVIDER`     | Tipo de persistencia     | `redis`               |
-| `RETAIL_CHECKOUT_PERSISTENCE_REDIS_URL`    | URL de Redis             | `redis://redis:6379`  |
-| `RETAIL_CHECKOUT_ENDPOINTS_ORDERS`         | URL del servicio orders  | `http://orders:8080`  |
-
-### Admin
-| Variable            | Descripción                | Default                   |
-|---------------------|----------------------------|---------------------------|
-| `ADMIN_USERNAME`    | Usuario administrador      | (definir en .env) |
-| `ADMIN_PASSWORD`    | Contraseña administrador   | (definir en .env) |
-| `ADMIN_JWT_SECRET`  | Secreto para tokens JWT    | (definir en .env) |
-
----
-
-## Estructura del repositorio
-
-```
-app/
-├── docker-compose.yml
-├── init-db.sql
-└── src/
-    ├── catalog/        # Go - Catálogo de productos
-    ├── cart/           # Python - Carrito de compras
-    ├── checkout/       # TypeScript/NestJS - Proceso de pago
-    ├── orders/         # Go - Gestión de órdenes
-    ├── ui/             # TypeScript/Express - Frontend
-    └── admin/          # TypeScript/Express - Panel de administración
-```
+Los pull requests se hacen entre dos cuentas propias (autora y revisora) para reproducir el flujo de revisión y la protección de la rama `main`.
